@@ -1,0 +1,2 @@
+# InvoiceForge has zero external dependencies
+# All functionality uses Python standard library only

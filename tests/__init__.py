@@ -1,0 +1,1 @@
+"""InvoiceForge tests package."""
