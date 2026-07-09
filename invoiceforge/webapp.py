@@ -179,6 +179,7 @@ tr:hover td { background: var(--gray-50); }
       <a onclick="showPage('invoices')"><span class="icon">&#128196;</span> Invoices</a>
       <a onclick="showPage('clients')"><span class="icon">&#128101;</span> Clients</a>
       <a onclick="showPage('settings')"><span class="icon">&#9881;</span> Settings</a>
+      <a onclick="showPage('templates')"><span class="icon">&#127912;</span> Templates</a>
     </nav>
   </aside>
 
@@ -233,6 +234,9 @@ tr:hover td { background: var(--gray-50); }
               <input type="checkbox" id="pdf-show-status" style="cursor:pointer;">
               Show status in PDF
             </label>
+            <select id="pdf-template-select" style="padding:4px 8px;border:1px solid var(--gray-300);border-radius:4px;font-size:13px;margin-left:8px;">
+              <option value="">Default Template</option>
+            </select>
           </div>
         </div>
         <div class="table-wrapper">
@@ -281,6 +285,16 @@ tr:hover td { background: var(--gray-50); }
         </form>
       </div>
     </div>
+
+    <!-- Templates Page -->
+    <div class="page" id="page-templates">
+      <div class="card">
+        <div class="card-header">
+          <h3>Invoice Templates</h3>
+        </div>
+        <div id="templates-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:20px;padding:8px 0;"></div>
+      </div>
+    </div>
   </main>
 </div>
 
@@ -305,6 +319,9 @@ tr:hover td { background: var(--gray-50); }
         <div class="form-row">
           <div class="form-group"><label>Issue Date *</label><input type="date" id="inv-issue-date" required></div>
           <div class="form-group"><label>Due Date *</label><input type="date" id="inv-due-date" required></div>
+        </div>
+        <div class="form-group"><label>Template</label>
+          <select id="inv-template"><option value="">Default</option></select>
         </div>
         <div class="form-group"><label>Notes</label><textarea id="inv-notes" rows="2"></textarea></div>
         <h4 style="margin:16px 0 8px;">Items</h4>
@@ -389,6 +406,42 @@ tr:hover td { background: var(--gray-50); }
   </div>
 </div>
 
+<!-- Template Modal -->
+<div class="modal-overlay" id="template-modal">
+  <div class="modal" style="max-width:550px;">
+    <div class="modal-header">
+      <h3 id="template-modal-title">Create Template</h3>
+      <button class="modal-close" onclick="closeModal('template-modal')">&times;</button>
+    </div>
+    <div class="modal-body">
+      <form id="template-form" onsubmit="saveTemplate(event)">
+        <input type="hidden" id="tmpl-id">
+        <div class="form-group"><label>Template Name *</label><input type="text" id="tmpl-name" required></div>
+        <div class="form-row">
+          <div class="form-group"><label>Primary Color</label><input type="color" id="tmpl-primary" value="#1a73e8" style="height:36px;padding:2px;"></div>
+          <div class="form-group"><label>Secondary Color (Table BG)</label><input type="color" id="tmpl-secondary" value="#f8f9fa" style="height:36px;padding:2px;"></div>
+        </div>
+        <div class="form-group"><label>Footer Text</label><input type="text" id="tmpl-footer" placeholder="Thank you for your business!"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:16px;margin-top:12px;">
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
+            <input type="checkbox" id="tmpl-show-tax-id" checked> Show Tax ID
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
+            <input type="checkbox" id="tmpl-show-payment-info" checked> Show Payment Info
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
+            <input type="checkbox" id="tmpl-show-status"> Show Status
+          </label>
+        </div>
+      </form>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('template-modal')">Cancel</button>
+      <button class="btn btn-primary" onclick="document.getElementById('template-form').requestSubmit()">Save Template</button>
+    </div>
+  </div>
+</div>
+
 <script src="/app.js"></script>
 </body>
 </html>"""
@@ -431,10 +484,10 @@ function showPage(page) {
   document.getElementById('page-' + page).classList.add('active');
   document.querySelectorAll('.sidebar nav a').forEach(a => a.classList.remove('active'));
   const links = document.querySelectorAll('.sidebar nav a');
-  const idx = { dashboard: 0, invoices: 1, clients: 2, settings: 3 }[page];
+  const idx = { dashboard: 0, invoices: 1, clients: 2, settings: 3, templates: 4 }[page];
   if (links[idx]) links[idx].classList.add('active');
 
-  const titles = { dashboard: 'Dashboard', invoices: 'Invoices', clients: 'Clients', settings: 'Settings' };
+  const titles = { dashboard: 'Dashboard', invoices: 'Invoices', clients: 'Clients', settings: 'Settings', templates: 'Templates' };
   document.getElementById('page-title').textContent = titles[page] || page;
 
   const actions = document.getElementById('topbar-actions');
@@ -443,6 +496,8 @@ function showPage(page) {
     actions.innerHTML = '<button class="btn btn-primary" onclick="openInvoiceModal()">+ New Invoice</button>';
   } else if (page === 'clients') {
     actions.innerHTML = '<button class="btn btn-primary" onclick="openClientModal()">+ New Client</button>';
+  } else if (page === 'templates') {
+    actions.innerHTML = '<button class="btn btn-primary" onclick="openTemplateModal()">+ New Template</button>';
   }
 
   document.getElementById('sidebar').classList.remove('open');
@@ -452,6 +507,7 @@ function showPage(page) {
   else if (page === 'invoices') loadInvoices();
   else if (page === 'clients') loadClients();
   else if (page === 'settings') loadSettings();
+  else if (page === 'templates') loadTemplates();
 }
 
 // ==================== Modal ====================
@@ -507,6 +563,14 @@ async function loadDashboard() {
 // ==================== Invoices ====================
 async function loadInvoices() {
   try {
+    // Populate template selector
+    const tmplSelect = document.getElementById('pdf-template-select');
+    if (tmplSelect && tmplSelect.options.length <= 1) {
+      const tmpls = await api('templates');
+      tmplSelect.innerHTML = '<option value="">Default Template</option>' +
+        tmpls.map(t => '<option value="' + t.id + '">' + esc(t.name) + '</option>').join('');
+    }
+
     const status = document.getElementById('filter-status').value;
     const query = status ? 'invoices?status=' + status : 'invoices';
     const invoices = await api(query);
@@ -552,12 +616,22 @@ async function openInvoiceModal(editId) {
     '<option value="' + code + '">' + code + ' - ' + currencies[code].name + '</option>'
   ).join('');
 
+  // Load templates
+  const allTemplates = await api('templates');
+  const tmplSel = document.getElementById('inv-template');
+  tmplSel.innerHTML = '<option value="">Default</option>' +
+    allTemplates.map(t => '<option value="' + t.id + '">' + esc(t.name) + '</option>').join('');
+
   const title = document.getElementById('invoice-modal-title');
   document.getElementById('inv-id').value = '';
   document.getElementById('inv-client').value = '';
   document.getElementById('inv-currency').value = 'USD';
+  document.getElementById('inv-template').value = '';
   document.getElementById('inv-issue-date').value = new Date().toISOString().split('T')[0];
-  document.getElementById('inv-due-date').value = '';
+  // Default due date: last day of current month
+  const now = new Date();
+  const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  document.getElementById('inv-due-date').value = lastDay.toISOString().split('T')[0];
   document.getElementById('inv-notes').value = '';
   document.getElementById('invoice-items').innerHTML = '';
 
@@ -670,7 +744,13 @@ async function deleteInvoice(id) {
 
 function downloadPdf(id) {
   const showStatus = document.getElementById('pdf-show-status') && document.getElementById('pdf-show-status').checked;
-  const url = '/api/invoices/' + id + '/pdf' + (showStatus ? '?show_status=1' : '');
+  const templateSel = document.getElementById('pdf-template-select');
+  const templateId = templateSel ? templateSel.value : '';
+  let url = '/api/invoices/' + id + '/pdf';
+  const params = [];
+  if (showStatus) params.push('show_status=1');
+  if (templateId) params.push('template_id=' + templateId);
+  if (params.length) url += '?' + params.join('&');
   window.open(url, '_blank');
 }
 
@@ -845,6 +925,104 @@ function esc(s) {
   const d = document.createElement('div');
   d.textContent = s;
   return d.innerHTML;
+}
+
+// ==================== Templates ====================
+async function loadTemplates() {
+  try {
+    const templates = await api('templates');
+    const grid = document.getElementById('templates-grid');
+    if (templates.length === 0) {
+      grid.innerHTML = '<div class="empty" style="grid-column:1/-1;"><p>No templates yet. Create one to get started.</p></div>';
+      return;
+    }
+    grid.innerHTML = templates.map(t =>
+      '<div style="border:1px solid var(--gray-200);border-radius:8px;overflow:hidden;background:white;box-shadow:var(--shadow);">' +
+        '<div style="height:200px;border-bottom:1px solid var(--gray-200);background:var(--gray-50);overflow:hidden;">' +
+          '<iframe src="/api/templates/' + t.id + '/preview" style="width:200%;height:200%;transform:scale(0.5);transform-origin:top left;border:none;pointer-events:none;"></iframe>' +
+        '</div>' +
+        '<div style="padding:12px;">' +
+          '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">' +
+            '<span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:' + esc(t.primary_color) + ';"></span>' +
+            '<strong style="font-size:14px;">' + esc(t.name) + '</strong>' +
+          '</div>' +
+          '<div style="font-size:11px;color:var(--gray-500);margin-bottom:10px;">' +
+            (t.show_tax_id ? 'Tax ID ' : '') +
+            (t.show_payment_info ? '&middot; Payment Info ' : '') +
+            (t.show_status ? '&middot; Status' : '') +
+          '</div>' +
+          '<div style="display:flex;gap:6px;">' +
+            '<button class="btn btn-sm btn-outline" onclick="editTemplate(' + t.id + ')">Edit</button>' +
+            '<button class="btn btn-sm btn-outline" onclick="window.open(\'/api/templates/' + t.id + '/preview\',\'_blank\')">Preview</button>' +
+            '<button class="btn btn-sm btn-danger" onclick="deleteTemplate(' + t.id + ')">Delete</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    ).join('');
+  } catch (e) {
+    console.error('Load templates error:', e);
+    notify('Failed to load templates', 'error');
+  }
+}
+
+function openTemplateModal(editData) {
+  document.getElementById('template-modal-title').textContent = editData ? 'Edit Template' : 'Create Template';
+  document.getElementById('tmpl-id').value = editData ? editData.id : '';
+  document.getElementById('tmpl-name').value = editData ? editData.name : '';
+  document.getElementById('tmpl-primary').value = editData ? editData.primary_color : '#1a73e8';
+  document.getElementById('tmpl-secondary').value = editData ? editData.secondary_color : '#f8f9fa';
+  document.getElementById('tmpl-footer').value = editData ? (editData.footer_text || '') : 'Thank you for your business!';
+  document.getElementById('tmpl-show-tax-id').checked = editData ? editData.show_tax_id : true;
+  document.getElementById('tmpl-show-payment-info').checked = editData ? editData.show_payment_info : true;
+  document.getElementById('tmpl-show-status').checked = editData ? editData.show_status : false;
+  openModal('template-modal');
+}
+
+async function editTemplate(id) {
+  try {
+    const t = await api('templates/' + id);
+    openTemplateModal(t);
+  } catch (e) {
+    notify(e.message, 'error');
+  }
+}
+
+async function saveTemplate(e) {
+  e.preventDefault();
+  const id = document.getElementById('tmpl-id').value;
+  const data = {
+    name: document.getElementById('tmpl-name').value,
+    primary_color: document.getElementById('tmpl-primary').value,
+    secondary_color: document.getElementById('tmpl-secondary').value,
+    footer_text: document.getElementById('tmpl-footer').value,
+    show_tax_id: document.getElementById('tmpl-show-tax-id').checked,
+    show_payment_info: document.getElementById('tmpl-show-payment-info').checked,
+    show_status: document.getElementById('tmpl-show-status').checked,
+  };
+  try {
+    if (id) {
+      await api('templates/' + id, { method: 'PUT', body: data });
+      notify('Template updated');
+    } else {
+      await api('templates', { method: 'POST', body: data });
+      notify('Template created');
+    }
+    closeModal('template-modal');
+    loadTemplates();
+  } catch (e) {
+    notify(e.message, 'error');
+  }
+}
+
+async function deleteTemplate(id) {
+  if (!confirm('Delete this template?')) return;
+  try {
+    await api('templates/' + id, { method: 'DELETE' });
+    notify('Template deleted');
+    loadTemplates();
+  } catch (e) {
+    notify(e.message, 'error');
+  }
 }
 
 // ==================== Init ====================
