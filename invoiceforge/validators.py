@@ -74,7 +74,9 @@ def validate_phone(phone: str) -> Tuple[bool, str]:
 def validate_tax_id(tax_id: str) -> Tuple[bool, str]:
     """Validate a tax identification number.
 
-    Supports common formats: EU VAT, US EIN/SSN, China unified social credit code.
+    Accepts common tax ID formats as well as free-text identifiers
+    (e.g. contact names in non-Latin scripts). The field is optional
+    and intentionally permissive to support international use cases.
 
     Args:
         tax_id: The tax ID to validate.
@@ -85,34 +87,15 @@ def validate_tax_id(tax_id: str) -> Tuple[bool, str]:
     if not tax_id:
         return True, ""  # Tax ID is optional
 
-    cleaned = tax_id.strip().upper()
-
-    # EU VAT number format (e.g., DE123456789, GB123456789)
-    eu_vat_pattern = r'^[A-Z]{2}\d{8,12}$'
-    if re.match(eu_vat_pattern, cleaned):
+    cleaned = tax_id.strip()
+    if not cleaned:
         return True, ""
 
-    # US EIN format (XX-XXXXXXX)
-    us_ein_pattern = r'^\d{2}-\d{7}$'
-    if re.match(us_ein_pattern, tax_id):
-        return True, ""
+    # Accept any non-empty string up to 100 characters
+    if len(cleaned) > 100:
+        return False, "Tax ID is too long (max 100 characters)"
 
-    # US SSN format (XXX-XX-XXXX)
-    us_ssn_pattern = r'^\d{3}-\d{2}-\d{4}$'
-    if re.match(us_ssn_pattern, tax_id):
-        return True, ""
-
-    # China unified social credit code (18 characters)
-    cn_pattern = r'^[0-9A-HJ-NP-RT-UW-Y]{2}\d{6}[0-9A-HJ-NP-RT-UW-Y]{10}$'
-    if re.match(cn_pattern, cleaned):
-        return True, ""
-
-    # Generic alphanumeric tax ID (at least 5 characters)
-    generic_pattern = r'^[A-Z0-9\-]{5,20}$'
-    if re.match(generic_pattern, cleaned):
-        return True, ""
-
-    return False, "Invalid tax ID format"
+    return True, ""
 
 
 def validate_currency_code(code: str) -> Tuple[bool, str]:

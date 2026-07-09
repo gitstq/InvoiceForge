@@ -15,7 +15,7 @@ from urllib.parse import urlparse, parse_qs
 from .database import Database
 from .models import (
     Client, Invoice, InvoiceItem, Payment, Organization,
-    InvoiceStatus, PaymentMethod
+    InvoiceStatus, PaymentMethod, InvoiceTemplate
 )
 from .validators import (
     validate_client, validate_invoice, validate_invoice_item,
@@ -318,6 +318,10 @@ class APIHandler(BaseHTTPRequestHandler):
 
         invoice = Invoice.from_dict(data)
 
+        # Generate invoice number if not provided
+        if not invoice.invoice_number:
+            invoice.invoice_number = self.db.get_next_invoice_number()
+
         # Validate
         errors = validate_invoice(invoice, items)
         if errors:
@@ -334,10 +338,6 @@ class APIHandler(BaseHTTPRequestHandler):
         invoice.tax_total = totals["tax_total"]
         invoice.discount_total = totals["discount_total"]
         invoice.total = totals["total"]
-
-        # Generate invoice number if not provided
-        if not invoice.invoice_number:
-            invoice.invoice_number = self.db.get_next_invoice_number()
 
         # Create invoice
         invoice_id = self.db.create_invoice(invoice)
@@ -470,15 +470,23 @@ class APIHandler(BaseHTTPRequestHandler):
         items = self.db.get_invoice_items(invoice_id)
         payments = self.db.get_payments(invoice_id)
 
+        # Check for show_status query parameter
+        from urllib.parse import urlparse, parse_qs
+        parsed = urlparse(self.path)
+        query = parse_qs(parsed.query)
+        show_status = query.get("show_status", ["0"])[0] in ("1", "true", "yes")
+
+        template = InvoiceTemplate(show_status=show_status)
+
         pdf_bytes = generate_invoice_pdf(
-            invoice, client, org, items, payments=payments
+            invoice, client, org, items, template=template, payments=payments
         )
 
         filename = f"{invoice.invoice_number}.pdf"
         self.send_response(200)
         self.send_header("Content-Type", "application/pdf")
         self.send_header("Content-Disposition",
-                         f"attachment; filename=\"{filename}\"")
+                         f"inline; filename=\"{filename}\"")
         self.send_header("Content-Length", str(len(pdf_bytes)))
         self._send_cors_headers()
         self.end_headers()

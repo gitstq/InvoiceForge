@@ -246,6 +246,7 @@ class InvoiceTemplate:
     show_logo: bool = True
     show_payment_info: bool = True
     show_tax_id: bool = True
+    show_status: bool = False
     footer_text: str = "Thank you for your business!"
 
     def to_dict(self) -> dict:
