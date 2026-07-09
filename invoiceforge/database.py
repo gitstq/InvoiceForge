@@ -130,9 +130,16 @@ class Database:
                 show_logo INTEGER NOT NULL DEFAULT 1,
                 show_payment_info INTEGER NOT NULL DEFAULT 1,
                 show_tax_id INTEGER NOT NULL DEFAULT 1,
+                show_status INTEGER NOT NULL DEFAULT 0,
                 footer_text TEXT DEFAULT 'Thank you for your business!'
             );
         """)
+
+        # Migration: add show_status column if missing
+        try:
+            cursor.execute("ALTER TABLE invoice_templates ADD COLUMN show_status INTEGER NOT NULL DEFAULT 0")
+        except Exception:
+            pass  # Column already exists
 
         self.conn.commit()
 
@@ -479,27 +486,33 @@ class Database:
         return cursor.rowcount > 0
 
     def get_next_invoice_number(self) -> str:
-        """Generate the next sequential invoice number.
+        """Generate the next sequential invoice number based on date + sequence.
 
         Returns:
-            A string like "INV-001", "INV-002", etc.
+            A string like "20260708-001", "20260708-002", etc.
         """
+        from datetime import date
+        today = date.today().strftime("%Y%m%d")
+
         cursor = self.conn.cursor()
-        cursor.execute("SELECT invoice_number FROM invoices ORDER BY id DESC LIMIT 1")
+        # Find invoices created today (by invoice_number prefix)
+        cursor.execute(
+            "SELECT invoice_number FROM invoices "
+            "WHERE invoice_number LIKE ? ORDER BY id DESC LIMIT 1",
+            (f"{today}-%",)
+        )
         row = cursor.fetchone()
 
         if row is None:
-            return "INV-001"
+            return f"{today}-001"
 
         last_number = row["invoice_number"]
-        # Try to extract the numeric part
         parts = last_number.split("-")
-        if len(parts) > 1 and parts[-1].isdigit():
+        if len(parts) == 2 and parts[-1].isdigit():
             next_num = int(parts[-1]) + 1
-            prefix = "-".join(parts[:-1])
-            return f"{prefix}-{next_num:03d}"
+            return f"{today}-{next_num:03d}"
         else:
-            return f"INV-{int(last_number) + 1:03d}"
+            return f"{today}-001"
 
     def mark_overdue_invoices(self) -> int:
         """Mark sent invoices as overdue if their due date has passed.
@@ -699,25 +712,55 @@ class Database:
         cursor.execute(
             """INSERT INTO invoice_templates
                (name, primary_color, secondary_color, font_size,
-                show_logo, show_payment_info, show_tax_id, footer_text)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                show_logo, show_payment_info, show_tax_id, show_status, footer_text)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (template.name, template.primary_color, template.secondary_color,
              template.font_size, int(template.show_logo),
              int(template.show_payment_info), int(template.show_tax_id),
-             template.footer_text)
+             int(template.show_status), template.footer_text)
         )
         self.conn.commit()
         return cursor.lastrowid
 
-    def get_template(self, template_id: int) -> Optional[InvoiceTemplate]:
-        """Get a template by ID.
+    def update_template(self, template: InvoiceTemplate) -> bool:
+        """Update an existing invoice template.
 
         Args:
-            template_id: The template's ID.
+            template: InvoiceTemplate object with updated fields.
 
         Returns:
-            InvoiceTemplate object, or None if not found.
+            True if updated, False if not found.
         """
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """UPDATE invoice_templates SET
+               name=?, primary_color=?, secondary_color=?, font_size=?,
+               show_logo=?, show_payment_info=?, show_tax_id=?, show_status=?, footer_text=?
+               WHERE id=?""",
+            (template.name, template.primary_color, template.secondary_color,
+             template.font_size, int(template.show_logo),
+             int(template.show_payment_info), int(template.show_tax_id),
+             int(template.show_status), template.footer_text, template.id)
+        )
+        self.conn.commit()
+        return cursor.rowcount > 0
+
+    def delete_template(self, template_id: int) -> bool:
+        """Delete an invoice template.
+
+        Args:
+            template_id: ID of the template to delete.
+
+        Returns:
+            True if deleted, False if not found.
+        """
+        cursor = self.conn.cursor()
+        cursor.execute("DELETE FROM invoice_templates WHERE id=?", (template_id,))
+        self.conn.commit()
+        return cursor.rowcount > 0
+
+    def get_template(self, template_id: int) -> Optional[InvoiceTemplate]:
+        """Get a template by ID."""
         cursor = self.conn.cursor()
         cursor.execute("SELECT * FROM invoice_templates WHERE id=?", (template_id,))
         row = cursor.fetchone()
@@ -727,14 +770,11 @@ class Database:
         data["show_logo"] = bool(data["show_logo"])
         data["show_payment_info"] = bool(data["show_payment_info"])
         data["show_tax_id"] = bool(data["show_tax_id"])
-        return InvoiceTemplate(**data)
+        data["show_status"] = bool(data.get("show_status", 0))
+        return InvoiceTemplate(**{k: v for k, v in data.items() if k in InvoiceTemplate.__dataclass_fields__})
 
     def get_default_template(self) -> InvoiceTemplate:
-        """Get the default template, creating one if needed.
-
-        Returns:
-            The default InvoiceTemplate.
-        """
+        """Get the default template, creating one if needed."""
         cursor = self.conn.cursor()
         cursor.execute("SELECT * FROM invoice_templates LIMIT 1")
         row = cursor.fetchone()
@@ -746,14 +786,11 @@ class Database:
         data["show_logo"] = bool(data["show_logo"])
         data["show_payment_info"] = bool(data["show_payment_info"])
         data["show_tax_id"] = bool(data["show_tax_id"])
-        return InvoiceTemplate(**data)
+        data["show_status"] = bool(data.get("show_status", 0))
+        return InvoiceTemplate(**{k: v for k, v in data.items() if k in InvoiceTemplate.__dataclass_fields__})
 
     def get_all_templates(self) -> List[InvoiceTemplate]:
-        """Get all invoice templates.
-
-        Returns:
-            List of InvoiceTemplate objects.
-        """
+        """Get all invoice templates."""
         cursor = self.conn.cursor()
         cursor.execute("SELECT * FROM invoice_templates ORDER BY id")
         templates = []
@@ -762,7 +799,8 @@ class Database:
             data["show_logo"] = bool(data["show_logo"])
             data["show_payment_info"] = bool(data["show_payment_info"])
             data["show_tax_id"] = bool(data["show_tax_id"])
-            templates.append(InvoiceTemplate(**data))
+            data["show_status"] = bool(data.get("show_status", 0))
+            templates.append(InvoiceTemplate(**{k: v for k, v in data.items() if k in InvoiceTemplate.__dataclass_fields__}))
         return templates
 
     # ==================== Revenue Queries ====================

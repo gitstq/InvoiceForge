@@ -15,7 +15,7 @@ from urllib.parse import urlparse, parse_qs
 from .database import Database
 from .models import (
     Client, Invoice, InvoiceItem, Payment, Organization,
-    InvoiceStatus, PaymentMethod
+    InvoiceStatus, PaymentMethod, InvoiceTemplate
 )
 from .validators import (
     validate_client, validate_invoice, validate_invoice_item,
@@ -193,6 +193,25 @@ class APIHandler(BaseHTTPRequestHandler):
             elif path == "/api/currencies" and method == "GET":
                 self._handle_list_currencies()
 
+            # Templates
+            elif path == "/api/templates" and method == "GET":
+                self._handle_list_templates()
+            elif path == "/api/templates" and method == "POST":
+                self._handle_create_template()
+            elif re.match(r"^/api/templates/(\d+)$", path):
+                match = re.match(r"^/api/templates/(\d+)$", path)
+                tmpl_id = int(match.group(1))
+                if method == "GET":
+                    self._handle_get_template(tmpl_id)
+                elif method == "PUT":
+                    self._handle_update_template(tmpl_id)
+                elif method == "DELETE":
+                    self._handle_delete_template(tmpl_id)
+            elif re.match(r"^/api/templates/(\d+)/preview$", path):
+                match = re.match(r"^/api/templates/(\d+)/preview$", path)
+                tmpl_id = int(match.group(1))
+                self._handle_template_preview(tmpl_id)
+
             else:
                 self._send_error("Not found", 404)
 
@@ -318,6 +337,10 @@ class APIHandler(BaseHTTPRequestHandler):
 
         invoice = Invoice.from_dict(data)
 
+        # Generate invoice number if not provided
+        if not invoice.invoice_number:
+            invoice.invoice_number = self.db.get_next_invoice_number()
+
         # Validate
         errors = validate_invoice(invoice, items)
         if errors:
@@ -334,10 +357,6 @@ class APIHandler(BaseHTTPRequestHandler):
         invoice.tax_total = totals["tax_total"]
         invoice.discount_total = totals["discount_total"]
         invoice.total = totals["total"]
-
-        # Generate invoice number if not provided
-        if not invoice.invoice_number:
-            invoice.invoice_number = self.db.get_next_invoice_number()
 
         # Create invoice
         invoice_id = self.db.create_invoice(invoice)
@@ -470,15 +489,34 @@ class APIHandler(BaseHTTPRequestHandler):
         items = self.db.get_invoice_items(invoice_id)
         payments = self.db.get_payments(invoice_id)
 
+        # Check query parameters
+        from urllib.parse import urlparse, parse_qs
+        parsed = urlparse(self.path)
+        query = parse_qs(parsed.query)
+
+        # Template selection
+        template_id = query.get("template_id", [None])[0]
+        if template_id:
+            template = self.db.get_template(int(template_id))
+            if template is None:
+                template = self.db.get_default_template()
+        else:
+            template = self.db.get_default_template()
+
+        # Override show_status if query param is set
+        show_status = query.get("show_status", ["0"])[0] in ("1", "true", "yes")
+        if show_status:
+            template.show_status = True
+
         pdf_bytes = generate_invoice_pdf(
-            invoice, client, org, items, payments=payments
+            invoice, client, org, items, template=template, payments=payments
         )
 
         filename = f"{invoice.invoice_number}.pdf"
         self.send_response(200)
         self.send_header("Content-Type", "application/pdf")
         self.send_header("Content-Disposition",
-                         f"attachment; filename=\"{filename}\"")
+                         f"inline; filename=\"{filename}\"")
         self.send_header("Content-Length", str(len(pdf_bytes)))
         self._send_cors_headers()
         self.end_headers()
@@ -529,6 +567,99 @@ class APIHandler(BaseHTTPRequestHandler):
 
         self.db.update_organization(org)
         self._send_json(org.to_dict())
+
+    # ==================== Template Handlers ====================
+
+    def _handle_list_templates(self) -> None:
+        """List all invoice templates."""
+        templates = self.db.get_all_templates()
+        self._send_json([t.to_dict() for t in templates])
+
+    def _handle_get_template(self, tmpl_id: int) -> None:
+        """Get a single template."""
+        tmpl = self.db.get_template(tmpl_id)
+        if tmpl is None:
+            self._send_error("Template not found", 404)
+            return
+        self._send_json(tmpl.to_dict())
+
+    def _handle_create_template(self) -> None:
+        """Create a new template."""
+        data = self._parse_body()
+        tmpl = InvoiceTemplate.from_dict(data)
+        tmpl_id = self.db.create_template(tmpl)
+        tmpl.id = tmpl_id
+        self._send_json(tmpl.to_dict(), 201)
+
+    def _handle_update_template(self, tmpl_id: int) -> None:
+        """Update an existing template."""
+        data = self._parse_body()
+        tmpl = self.db.get_template(tmpl_id)
+        if tmpl is None:
+            self._send_error("Template not found", 404)
+            return
+        for key, value in data.items():
+            if hasattr(tmpl, key) and key != "id":
+                setattr(tmpl, key, value)
+        self.db.update_template(tmpl)
+        self._send_json(tmpl.to_dict())
+
+    def _handle_delete_template(self, tmpl_id: int) -> None:
+        """Delete a template."""
+        success = self.db.delete_template(tmpl_id)
+        if not success:
+            self._send_error("Template not found", 404)
+            return
+        self._send_json({"deleted": True})
+
+    def _handle_template_preview(self, tmpl_id: int) -> None:
+        """Generate a sample PDF preview for a template."""
+        tmpl = self.db.get_template(tmpl_id)
+        if tmpl is None:
+            self._send_error("Template not found", 404)
+            return
+
+        # Create sample data for preview
+        from .models import Invoice, InvoiceItem, Client, Organization
+        sample_org = self.db.get_organization() or Organization(name="Your Company")
+        sample_client = Client(
+            name="Sample Client Ltd.",
+            email="client@example.com",
+            address="123 Main Street",
+            city="Hong Kong",
+            country="HK",
+        )
+        sample_invoice = Invoice(
+            invoice_number="20260101-001",
+            client_id=1,
+            status="paid",
+            issue_date="2026-01-01",
+            due_date="2026-01-15",
+            currency="USD",
+            subtotal=1000.00,
+            tax_total=100.00,
+            discount_total=0,
+            total=1100.00,
+        )
+        sample_items = [
+            InvoiceItem(description="Web Development", quantity=10, unit_price=80.00,
+                        tax_rate=10, discount=0, total=880.00),
+            InvoiceItem(description="UI Design", quantity=5, unit_price=40.00,
+                        tax_rate=10, discount=0, total=220.00),
+        ]
+
+        pdf_bytes = generate_invoice_pdf(
+            sample_invoice, sample_client, sample_org, sample_items,
+            template=tmpl, payments=[]
+        )
+
+        self.send_response(200)
+        self.send_header("Content-Type", "application/pdf")
+        self.send_header("Content-Disposition", "inline; filename=\"preview.pdf\"")
+        self.send_header("Content-Length", str(len(pdf_bytes)))
+        self._send_cors_headers()
+        self.end_headers()
+        self.wfile.write(pdf_bytes)
 
     # ==================== Utility Handlers ====================
 
