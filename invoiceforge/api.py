@@ -318,6 +318,10 @@ class APIHandler(BaseHTTPRequestHandler):
 
         invoice = Invoice.from_dict(data)
 
+        # Generate invoice number if not provided
+        if not invoice.invoice_number:
+            invoice.invoice_number = self.db.get_next_invoice_number()
+
         # Validate
         errors = validate_invoice(invoice, items)
         if errors:
@@ -334,10 +338,6 @@ class APIHandler(BaseHTTPRequestHandler):
         invoice.tax_total = totals["tax_total"]
         invoice.discount_total = totals["discount_total"]
         invoice.total = totals["total"]
-
-        # Generate invoice number if not provided
-        if not invoice.invoice_number:
-            invoice.invoice_number = self.db.get_next_invoice_number()
 
         # Create invoice
         invoice_id = self.db.create_invoice(invoice)
@@ -478,7 +478,7 @@ class APIHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/pdf")
         self.send_header("Content-Disposition",
-                         f"attachment; filename=\"{filename}\"")
+                         f"inline; filename=\"{filename}\"")
         self.send_header("Content-Length", str(len(pdf_bytes)))
         self._send_cors_headers()
         self.end_headers()
