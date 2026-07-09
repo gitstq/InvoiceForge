@@ -293,33 +293,21 @@ def generate_invoice_pdf(
     pdf = PDFWriter()
     page_w, page_h = 595.0, 842.0
     margin = 50.0
+    right_col_x = 390.0  # Right column starts here
     primary = _hex_to_rgb(template.primary_color)
 
     y = page_h - margin - 20
 
-    # === HEADER: Company name (left) + INVOICE title (right) ===
+    # === HEADER ===
+    # Left: Company name
     pdf.text(margin, y, organization.name or "Your Company",
              font="F2", size=18, color=primary)
-
-    pdf.text(page_w - margin - 130, y, "INVOICE",
+    # Right: INVOICE title
+    pdf.text(right_col_x, y, "INVOICE",
              font="F2", size=22, color=primary)
-    y -= 18
 
-    # Invoice number and status on right
-    pdf.text(page_w - margin - 130, y, invoice.invoice_number,
-             font="F1", size=11, color=(80, 80, 80))
-    y -= 16
-
-    status_colors = {
-        "draft": (150, 150, 150), "sent": (52, 152, 219),
-        "paid": (46, 204, 113), "overdue": (231, 76, 60),
-        "cancelled": (149, 165, 166),
-    }
-    pdf.text(page_w - margin - 130, y, invoice.status.upper(),
-             font="F2", size=10, color=status_colors.get(invoice.status, (100, 100, 100)))
-
-    # Company details (left side, below name)
-    y_left = page_h - margin - 40
+    # Left: company details
+    y_left = y - 20
     if organization.email:
         pdf.text(margin, y_left, organization.email, size=9, color=(100, 100, 100))
         y_left -= 13
@@ -332,51 +320,78 @@ def generate_invoice_pdf(
             addr += f", {organization.city}"
         if organization.country:
             addr += f", {organization.country}"
-        pdf.text(margin, y_left, addr, size=9, color=(100, 100, 100))
-        y_left -= 13
+        # Split long address into two lines if needed
+        max_chars = 52
+        if len(addr) > max_chars:
+            # Find a good break point
+            break_at = addr.rfind(", ", 0, max_chars)
+            if break_at == -1:
+                break_at = addr.rfind(" ", 0, max_chars)
+            if break_at == -1:
+                break_at = max_chars
+            pdf.text(margin, y_left, addr[:break_at + 1].rstrip(),
+                     size=9, color=(100, 100, 100))
+            y_left -= 13
+            pdf.text(margin, y_left, addr[break_at + 1:].lstrip(),
+                     size=9, color=(100, 100, 100))
+            y_left -= 13
+        else:
+            pdf.text(margin, y_left, addr, size=9, color=(100, 100, 100))
+            y_left -= 13
     if organization.tax_id:
         pdf.text(margin, y_left, f"Tax ID: {organization.tax_id}",
                  size=9, color=(100, 100, 100))
         y_left -= 13
 
-    # Divider
-    y = min(y_left, page_h - margin - 100) - 10
-    pdf.line(margin, y, page_w - margin, y, width=1.5, color=primary)
-    y -= 30
+    # Right: Invoice number, status, dates
+    y_right = y - 20
+    pdf.text(right_col_x, y_right, f"No: {invoice.invoice_number}",
+             font="F1", size=10, color=(80, 80, 80))
+    y_right -= 14
 
-    # === BILL TO (left) + INVOICE DETAILS (right) ===
-    bill_y = y
-    pdf.text(margin, bill_y, "Bill To:", font="F2", size=10, color=primary)
-    bill_y -= 16
-    pdf.text(margin, bill_y, client.name, font="F2", size=11, color=(0, 0, 0))
-    bill_y -= 14
-    if client.address:
-        pdf.text(margin, bill_y, client.address, size=9, color=(80, 80, 80))
-        bill_y -= 12
-    if client.city or client.country:
-        loc = ", ".join(filter(None, [client.city, client.country]))
-        pdf.text(margin, bill_y, loc, size=9, color=(80, 80, 80))
-        bill_y -= 12
-    if client.email:
-        pdf.text(margin, bill_y, client.email, size=9, color=(80, 80, 80))
-        bill_y -= 12
-    if client.tax_id:
-        pdf.text(margin, bill_y, f"Tax ID: {client.tax_id}", size=9, color=(80, 80, 80))
-        bill_y -= 12
+    status_colors = {
+        "draft": (150, 150, 150), "sent": (52, 152, 219),
+        "paid": (46, 204, 113), "overdue": (231, 76, 60),
+        "cancelled": (149, 165, 166),
+    }
+    pdf.text(right_col_x, y_right, f"Status: {invoice.status.upper()}",
+             font="F2", size=10, color=status_colors.get(invoice.status, (100, 100, 100)))
+    y_right -= 14
 
-    # Invoice details (right column)
-    det_x = page_w - margin - 200
-    det_val_x = page_w - margin - 100
-    det_y = y
+    det_val_x = right_col_x + 75
     for label, value in [("Issue Date:", invoice.issue_date),
                          ("Due Date:", invoice.due_date),
                          ("Currency:", invoice.currency)]:
-        pdf.text(det_x, det_y, label, size=9, color=(100, 100, 100))
-        pdf.text(det_val_x, det_y, str(value), font="F2", size=9, color=(0, 0, 0))
-        det_y -= 16
+        pdf.text(right_col_x, y_right, label, size=9, color=(100, 100, 100))
+        pdf.text(det_val_x, y_right, str(value), font="F2", size=9, color=(0, 0, 0))
+        y_right -= 14
+
+    # Divider line
+    y = min(y_left, y_right) - 8
+    pdf.line(margin, y, page_w - margin, y, width=1.5, color=primary)
+    y -= 22
+
+    # === BILL TO (full width below divider) ===
+    pdf.text(margin, y, "Bill To:", font="F2", size=10, color=primary)
+    y -= 16
+    pdf.text(margin, y, client.name, font="F2", size=11, color=(0, 0, 0))
+    y -= 14
+    if client.address:
+        pdf.text(margin, y, client.address, size=9, color=(80, 80, 80))
+        y -= 12
+    if client.city or client.country:
+        loc = ", ".join(filter(None, [client.city, client.country]))
+        pdf.text(margin, y, loc, size=9, color=(80, 80, 80))
+        y -= 12
+    if client.email:
+        pdf.text(margin, y, client.email, size=9, color=(80, 80, 80))
+        y -= 12
+    if client.tax_id:
+        pdf.text(margin, y, f"Tax ID: {client.tax_id}", size=9, color=(80, 80, 80))
+        y -= 12
 
     # === ITEMS TABLE ===
-    y = min(bill_y, det_y) - 20
+    y -= 18
 
     # Column positions (Description takes most space, numbers right-aligned)
     col_desc_x = margin + 5
@@ -436,8 +451,8 @@ def generate_invoice_pdf(
         y -= 16
 
     # Total with emphasis
-    pdf.line(label_x - 5, y + 3, page_w - margin, y + 3, width=1.0, color=primary)
-    y -= 4
+    pdf.line(label_x, y + 3, page_w - margin, y + 3, width=0.8, color=primary)
+    y -= 14
     pdf.text(label_x, y, "TOTAL:", font="F2", size=12, color=primary)
     total_str = f"{invoice.currency} {invoice.total:,.2f}"
     pdf.text(value_x, y, total_str, font="F2", size=12, color=primary)
