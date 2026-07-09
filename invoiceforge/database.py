@@ -479,27 +479,33 @@ class Database:
         return cursor.rowcount > 0
 
     def get_next_invoice_number(self) -> str:
-        """Generate the next sequential invoice number.
+        """Generate the next sequential invoice number based on date + sequence.
 
         Returns:
-            A string like "INV-001", "INV-002", etc.
+            A string like "20260708-001", "20260708-002", etc.
         """
+        from datetime import date
+        today = date.today().strftime("%Y%m%d")
+
         cursor = self.conn.cursor()
-        cursor.execute("SELECT invoice_number FROM invoices ORDER BY id DESC LIMIT 1")
+        # Find invoices created today (by invoice_number prefix)
+        cursor.execute(
+            "SELECT invoice_number FROM invoices "
+            "WHERE invoice_number LIKE ? ORDER BY id DESC LIMIT 1",
+            (f"{today}-%",)
+        )
         row = cursor.fetchone()
 
         if row is None:
-            return "INV-001"
+            return f"{today}-001"
 
         last_number = row["invoice_number"]
-        # Try to extract the numeric part
         parts = last_number.split("-")
-        if len(parts) > 1 and parts[-1].isdigit():
+        if len(parts) == 2 and parts[-1].isdigit():
             next_num = int(parts[-1]) + 1
-            prefix = "-".join(parts[:-1])
-            return f"{prefix}-{next_num:03d}"
+            return f"{today}-{next_num:03d}"
         else:
-            return f"INV-{int(last_number) + 1:03d}"
+            return f"{today}-001"
 
     def mark_overdue_invoices(self) -> int:
         """Mark sent invoices as overdue if their due date has passed.

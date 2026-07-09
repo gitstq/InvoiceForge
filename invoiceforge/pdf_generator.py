@@ -354,9 +354,11 @@ def generate_invoice_pdf(
         "paid": (46, 204, 113), "overdue": (231, 76, 60),
         "cancelled": (149, 165, 166),
     }
-    pdf.text(right_col_x, y_right, f"Status: {invoice.status.upper()}",
-             font="F2", size=10, color=status_colors.get(invoice.status, (100, 100, 100)))
-    y_right -= 14
+    if template.show_status:
+        pdf.text(right_col_x, y_right, f"Status: {invoice.status.upper()}",
+                 font="F2", size=10,
+                 color=status_colors.get(invoice.status, (100, 100, 100)))
+        y_right -= 14
 
     det_val_x = right_col_x + 75
     for label, value in [("Issue Date:", invoice.issue_date),

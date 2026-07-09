@@ -229,6 +229,10 @@ tr:hover td { background: var(--gray-50); }
               <option value="overdue">Overdue</option>
               <option value="cancelled">Cancelled</option>
             </select>
+            <label style="display:flex;align-items:center;gap:4px;font-size:13px;color:var(--gray-700);cursor:pointer;margin-left:8px;">
+              <input type="checkbox" id="pdf-show-status" style="cursor:pointer;">
+              Show status in PDF
+            </label>
           </div>
         </div>
         <div class="table-wrapper">
@@ -665,7 +669,9 @@ async function deleteInvoice(id) {
 }
 
 function downloadPdf(id) {
-  window.open('/api/invoices/' + id + '/pdf', '_blank');
+  const showStatus = document.getElementById('pdf-show-status') && document.getElementById('pdf-show-status').checked;
+  const url = '/api/invoices/' + id + '/pdf' + (showStatus ? '?show_status=1' : '');
+  window.open(url, '_blank');
 }
 
 // ==================== Payments ====================
